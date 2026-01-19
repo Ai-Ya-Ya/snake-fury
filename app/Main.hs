@@ -6,6 +6,8 @@ import Control.Concurrent (
   forkIO,
   threadDelay,
  )
+import Control.Monad (unless)
+import Debug.Trace (trace, traceShowId)
 import EventQueue (
   Event (Tick, UserEvent),
   EventQueue (initialSpeed),
@@ -17,7 +19,6 @@ import Initialization (gameInitialization)
 import RenderState (BoardInfo, RenderState (gameOver), render, updateRenderState)
 import System.Environment (getArgs)
 import System.IO (BufferMode (NoBuffering), hSetBinaryMode, hSetBuffering, hSetEcho, stdin, stdout)
-import Control.Monad (unless)
 
 -- The game loop is easy:
 --   - wait some time
@@ -29,6 +30,7 @@ gameloop :: BoardInfo -> GameState -> RenderState -> EventQueue -> IO ()
 gameloop binf gstate rstate queue = do
   threadDelay $ initialSpeed queue
   event <- readEvent queue
+  print event
   let (delta, gstate') =
         case event of
           Tick -> move binf gstate
@@ -38,7 +40,7 @@ gameloop binf gstate rstate queue = do
               else move binf $ gstate{movement = m}
   let rstate' = updateRenderState rstate delta
       isGameOver = gameOver rstate'
-  putStr "\ESC[2J" --This cleans the console screen
+  putStr "\ESC[2J" -- This cleans the console screen
   putStr $ render binf rstate'
   unless isGameOver $ gameloop binf gstate' rstate' queue
 
