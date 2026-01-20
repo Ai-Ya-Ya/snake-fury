@@ -134,7 +134,7 @@ Another example, if we move between this two steps
 - 0 $ X          - 0 0 $
 We need to send the following delta: [((2,2), Apple), ((4,3), Snake), ((4,4), SnakeHead)]
 -}
-move :: BoardInfo -> GameState -> (Board.RenderMessage, GameState)
+move :: BoardInfo -> GameState -> ([Board.RenderMessage], GameState)
 move boardInfo@(BoardInfo width height) gameState@(GameState snakeSeq@(SnakeSeq snakeHead snakeBody) applePosition movement randomGen)
   -- required changes: previous head changes to either body or empty (depending on snake length), next move becomes head
   -- the tail either becomes empty or stays in the body depending on if the snake ate
@@ -150,8 +150,8 @@ move boardInfo@(BoardInfo width height) gameState@(GameState snakeSeq@(SnakeSeq 
             _ :|> snakeTail -> [(nextMove, Board.SnakeHead), (snakeHead, Board.Snake), if ateApple then (nextApplePosition, Board.Apple) else (snakeTail, Board.Empty)]
             _ -> (nextMove, Board.SnakeHead) : (if ateApple then [(nextApplePosition, Board.Apple), (snakeHead, Board.Snake)] else [(snakeHead, Board.Empty)])
           nextGameState = GameState nextSnakeSeq nextApplePosition movement nextRandomGen
-       in (Board.RenderBoard delta, nextGameState)
-  | otherwise = (Board.GameOver, gameState)
+       in (Board.RenderBoard delta : (if ateApple then [Board.IncrementScore] else []), nextGameState)
+  | otherwise = ([Board.GameOver], gameState)
 
 {- | Checks if the next move is a valid one
 move is invalid if it is inside the snake, apparently you can teleport between walls in this version

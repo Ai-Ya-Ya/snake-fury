@@ -48,10 +48,10 @@ type DeltaBoard = [(Point, CellType)]
   Right now Possible messages are a RenderBoard with a payload indicating which cells change
   or a GameOver message.
 -}
-data RenderMessage = RenderBoard DeltaBoard | GameOver deriving (Show)
+data RenderMessage = RenderBoard DeltaBoard | IncrementScore | GameOver deriving (Show)
 
 -- | The RenderState contains the board and if the game is over or not.
-data RenderState = RenderState {board :: Board, gameOver :: Bool} deriving (Show)
+data RenderState = RenderState {board :: Board, gameOver :: Bool, score :: Int} deriving (Show)
 
 -- | Given The board info, this function should return a board with all Empty cells
 emptyGrid :: BoardInfo -> Board
@@ -72,7 +72,7 @@ buildInitialBoard ::
   -- | initial Point of the apple
   Point ->
   RenderState
-buildInitialBoard boardInfo snakePos applePos = RenderState{board = board, gameOver = False}
+buildInitialBoard boardInfo snakePos applePos = RenderState{board = board, gameOver = False, score = 0}
  where
   board = (emptyGrid boardInfo) // [(snakePos, SnakeHead), (applePos, Apple)]
 
@@ -84,9 +84,13 @@ RenderState {board = array ((1,1),(2,2)) [((1,1),SnakeHead),((1,2),Empty),((2,1)
 
 -- | Given tye current render state, and a message -> update the render state
 updateRenderState :: RenderState -> RenderMessage -> RenderState
-updateRenderState renderState@(RenderState{board = _, gameOver = True}) _ = renderState
-updateRenderState renderState GameOver = RenderState{board = (board renderState), gameOver = True}
-updateRenderState RenderState{board = board, gameOver = gameOver} (RenderBoard deltaBoard) = RenderState{board = board // deltaBoard, gameOver = gameOver}
+updateRenderState renderState@(RenderState{board = _, gameOver = True, score = _}) _ = renderState
+updateRenderState renderState GameOver = RenderState{board = board renderState, gameOver = True, score = score renderState}
+updateRenderState RenderState{board = board, gameOver = gameOver, score = score} (RenderBoard deltaBoard) = RenderState{board = board // deltaBoard, gameOver = gameOver, score = score}
+updateRenderState RenderState{board = board, gameOver = gameOver, score = score} IncrementScore = RenderState{board = board, gameOver = gameOver, score = score + 1}
+
+updateMessages :: RenderState -> [RenderMessage] -> RenderState
+updateMessages = foldr (flip updateRenderState)
 
 {-
 This is a test for updateRenderState
