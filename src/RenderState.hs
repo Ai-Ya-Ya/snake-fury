@@ -74,7 +74,7 @@ buildInitialBoard ::
   RenderState
 buildInitialBoard boardInfo snakePos applePos = RenderState{board = board, gameOver = False, score = 0}
  where
-  board = (emptyGrid boardInfo) // [(snakePos, SnakeHead), (applePos, Apple)]
+  board = emptyGrid boardInfo // [(snakePos, SnakeHead), (applePos, Apple)]
 
 {-
 This is a test for buildInitialBoard. It should return

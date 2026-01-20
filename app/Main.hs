@@ -12,11 +12,12 @@ import EventQueue (
   Event (Tick, UserEvent),
   EventQueue (initialSpeed),
   readEvent,
+  setSpeed,
   writeUserInput,
  )
 import GameState (GameState (movement), move, opositeMovement)
 import Initialization (gameInitialization)
-import RenderState (BoardInfo, RenderState (gameOver), render, updateMessages)
+import RenderState (BoardInfo, RenderState (gameOver, score), render, updateMessages)
 import System.Environment (getArgs)
 import System.IO (BufferMode (NoBuffering), hSetBinaryMode, hSetBuffering, hSetEcho, stdin, stdout)
 
@@ -28,7 +29,8 @@ import System.IO (BufferMode (NoBuffering), hSetBinaryMode, hSetBuffering, hSetE
 --   - Render into the console
 gameloop :: BoardInfo -> GameState -> RenderState -> EventQueue -> IO ()
 gameloop binf gstate rstate queue = do
-  threadDelay $ initialSpeed queue
+  new_speed <- setSpeed (score rstate) queue
+  threadDelay new_speed
   event <- readEvent queue
   print event
   let (delta, gstate') =

@@ -150,7 +150,7 @@ move boardInfo@(BoardInfo width height) gameState@(GameState snakeSeq@(SnakeSeq 
             _ :|> snakeTail -> [(nextMove, Board.SnakeHead), (snakeHead, Board.Snake), if ateApple then (nextApplePosition, Board.Apple) else (snakeTail, Board.Empty)]
             _ -> (nextMove, Board.SnakeHead) : (if ateApple then [(nextApplePosition, Board.Apple), (snakeHead, Board.Snake)] else [(snakeHead, Board.Empty)])
           nextGameState = GameState nextSnakeSeq nextApplePosition movement nextRandomGen
-       in (Board.RenderBoard delta : (if ateApple then [Board.IncrementScore] else []), nextGameState)
+       in (Board.RenderBoard delta : ([Board.IncrementScore | ateApple]), nextGameState)
   | otherwise = ([Board.GameOver], gameState)
 
 {- | Checks if the next move is a valid one
