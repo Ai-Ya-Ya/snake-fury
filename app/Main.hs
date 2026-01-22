@@ -7,6 +7,7 @@ import Control.Concurrent (
   threadDelay,
  )
 import Control.Monad (unless)
+import qualified Data.ByteString.Builder as BS
 import Debug.Trace (trace, traceShowId)
 import EventQueue (
   Event (Tick, UserEvent),
@@ -32,7 +33,6 @@ gameloop binf gstate rstate queue = do
   new_speed <- setSpeed (score rstate) queue
   threadDelay new_speed
   event <- readEvent queue
-  print event
   let (delta, gstate') =
         case event of
           Tick -> move binf gstate
@@ -43,7 +43,7 @@ gameloop binf gstate rstate queue = do
   let rstate' = updateMessages rstate delta
       isGameOver = gameOver rstate'
   putStr "\ESC[2J" -- This cleans the console screen
-  putStr $ render binf rstate'
+  BS.hPutBuilder stdout $ render binf rstate'
   unless isGameOver $ gameloop binf gstate' rstate' queue
 
 -- | main.

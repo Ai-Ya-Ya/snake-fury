@@ -24,7 +24,10 @@ module RenderState where
 import qualified Control.Arrow as Array
 import Data.Array (Array, elems, listArray, (//))
 import qualified Data.Array as Array
+import qualified Data.ByteString.Builder as BS (Builder, byteString, intDec)
+import qualified Data.ByteString.Char8 as BS8 (replicate)
 import Data.Foldable (foldl', toList)
+import qualified Data.String as B
 
 -- A point is just a tuple of integers.
 type Point = (Int, Int)
@@ -82,7 +85,7 @@ RenderState {board = array ((1,1),(2,2)) [((1,1),SnakeHead),((1,2),Empty),((2,1)
 -}
 -- >>> buildInitialBoard (BoardInfo 2 2) (1,1) (2,2)
 
--- | Given tye current render state, and a message -> update the render state
+-- | Given the current render state, and a message -> update the render state
 updateRenderState :: RenderState -> RenderMessage -> RenderState
 updateRenderState renderState@(RenderState{board = _, gameOver = True, score = _}) _ = renderState
 updateRenderState renderState GameOver = RenderState{board = board renderState, gameOver = True, score = score renderState}
@@ -116,27 +119,40 @@ RenderState {board = array ((1,1),(2,2)) [((1,1),SnakeHead),((1,2),Empty),((2,1)
     Apple -> "X "
   In other to avoid shrinking, I'd recommend to use some charachter followed by an space.
 -}
-ppCell :: CellType -> String
+ppCell :: CellType -> BS.Builder
 ppCell cell = case cell of
   Empty -> "- "
   Snake -> "0 "
   SnakeHead -> "$ "
   Apple -> "X "
 
--- dependent on string length of ppCell above
-addNewline :: Int -> String -> String
-addNewline n "" = ""
-addNewline n str = (take nChars str ++ "\n") ++ addNewline n (drop nChars str) where nChars = n * length (ppCell Empty)
+padLeft :: Int -> Int -> BS.Builder
+padLeft width n = BS.byteString (BS8.replicate padding ' ') <> BS.intDec n
+ where
+  padding = max 0 (width - (length . show) n)
 
-renderHelper :: BoardInfo -> Board -> String
-renderHelper (BoardInfo height width) board = addNewline width $ concat $ Data.Foldable.toList $ fmap ppCell board
+ppScore :: Int -> BS.Builder
+ppScore score = "\n" <> stars <> "\n" <> levelRow <> "\n" <> scoreRow <> "\n" <> stars
+ where
+  width = 2
+  level = 1 + min score 50 `quot` 10
+  starOpen = "* "
+  levelStr = "Level: "
+  scoreStr = "Score: "
+  starClose = " *"
+  levelRow = starOpen <> levelStr <> padLeft width level <> starClose
+  scoreRow = starOpen <> scoreStr <> padLeft width score <> starClose
+  stars = BS.byteString $ BS8.replicate (2 + 7 + width + 2) '*' -- screw programatically getting those lengths
 
-{- | convert the RenderState in a String ready to be flushed into the console.
+renderHelper :: BoardInfo -> Board -> BS.Builder
+renderHelper (BoardInfo _ width) board = snd $ foldr ((\cell (count, acc) -> (count + 1, (if (count + 1) `mod` width == 0 then "\n" else mempty) <> cell <> acc)) . ppCell) (0, "") board
+
+{- | convert the RenderState in a BS.Builder ready to be flushed into the console.
   It should return the Board with a pretty look. If game over, return the empty board.
 -}
-render :: BoardInfo -> RenderState -> String
-render boardInfo RenderState{board = _, gameOver = True} = renderHelper boardInfo (emptyGrid boardInfo)
-render boardInfo RenderState{board = board, gameOver = False} = renderHelper boardInfo board
+render :: BoardInfo -> RenderState -> BS.Builder
+render boardInfo RenderState{board = _, gameOver = True, score = score} = ppScore score <> "\n" <> renderHelper boardInfo (emptyGrid boardInfo)
+render boardInfo RenderState{board = board, gameOver = False, score = score} = ppScore score <> "\n" <> renderHelper boardInfo board
 
 {-
 This is a test for render. It should return:
