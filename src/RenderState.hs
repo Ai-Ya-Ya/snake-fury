@@ -22,6 +22,16 @@ module RenderState where
 -- This are all imports you need. Feel free to import more things.
 
 import qualified Control.Arrow as Array
+import Control.Monad (foldM)
+import Control.Monad.Trans (lift)
+import Control.Monad.Trans.Reader (ReaderT (runReaderT), ask, asks)
+import Control.Monad.Trans.State.Strict (
+  State,
+  evalState,
+  get,
+  put,
+  runState,
+ )
 import Data.Array (Array, elems, listArray, (//))
 import qualified Data.Array as Array
 import qualified Data.ByteString.Builder as BS (Builder, byteString, intDec)
@@ -39,8 +49,8 @@ data CellType = Empty | Snake | SnakeHead | Apple deriving (Show, Eq)
 data BoardInfo = BoardInfo {height :: Int, width :: Int} deriving (Show, Eq)
 
 type Board =
-  -- | The board is an Array indexed by points with elements of type CellType
   Array Point CellType
+  -- ^ The board is an Array indexed by points with elements of type CellType
 
 {- | A delta is a small change in the board at some points. For example [((2,2), SnakeHead), ((2,1), Empty)]
   would represent the change "cell (2,2) should change to become the SnakeHead and cell (2,1) should change by an empty cell"
@@ -51,14 +61,21 @@ type DeltaBoard = [(Point, CellType)]
   Right now Possible messages are a RenderBoard with a payload indicating which cells change
   or a GameOver message.
 -}
-data RenderMessage = RenderBoard DeltaBoard | IncrementScore | GameOver deriving (Show)
+data RenderMessage = RenderBoard DeltaBoard | IncrementScore | GameOver
+  deriving (Show)
 
 -- | The RenderState contains the board and if the game is over or not.
-data RenderState = RenderState {board :: Board, gameOver :: Bool, score :: Int} deriving (Show)
+data RenderState = RenderState {board :: Board, gameOver :: Bool, score :: Int}
+  deriving (Show)
+
+type RenderStep a = ReaderT BoardInfo (State RenderState) a
 
 -- | Given The board info, this function should return a board with all Empty cells
 emptyGrid :: BoardInfo -> Board
-emptyGrid (BoardInfo height width) = Array.array ((1, 1), (height, width)) [((y, x), Empty) | y <- [1 .. height], x <- [1 .. width]]
+emptyGrid (BoardInfo height width) =
+  Array.array
+    ((1, 1), (height, width))
+    [((y, x), Empty) | y <- [1 .. height], x <- [1 .. width]]
 
 {-
 This is a test for emptyGrid. It should return
@@ -67,15 +84,15 @@ array ((1,1),(2,2)) [((1,1),Empty),((1,2),Empty),((2,1),Empty),((2,2),Empty)]
 -- >>> emptyGrid (BoardInfo 2 2)
 
 -- | Given BoardInfo, initial point of snake and initial point of apple, builds a board
-buildInitialBoard ::
-  -- | Board size
-  BoardInfo ->
-  -- | initial point of the snake
-  Point ->
-  -- | initial Point of the apple
-  Point ->
-  RenderState
-buildInitialBoard boardInfo snakePos applePos = RenderState{board = board, gameOver = False, score = 0}
+buildInitialBoard
+  :: BoardInfo
+  -- ^ Board size
+  -> Point
+  -- ^ initial point of the snake
+  -> Point
+  -- ^ initial Point of the apple
+  -> RenderState
+buildInitialBoard boardInfo snakePos applePos = RenderState {board = board, gameOver = False, score = 0}
  where
   board = emptyGrid boardInfo // [(snakePos, SnakeHead), (applePos, Apple)]
 
@@ -86,14 +103,31 @@ RenderState {board = array ((1,1),(2,2)) [((1,1),SnakeHead),((1,2),Empty),((2,1)
 -- >>> buildInitialBoard (BoardInfo 2 2) (1,1) (2,2)
 
 -- | Given the current render state, and a message -> update the render state
-updateRenderState :: RenderState -> RenderMessage -> RenderState
-updateRenderState renderState@(RenderState{board = _, gameOver = True, score = _}) _ = renderState
-updateRenderState renderState GameOver = RenderState{board = board renderState, gameOver = True, score = score renderState}
-updateRenderState RenderState{board = board, gameOver = gameOver, score = score} (RenderBoard deltaBoard) = RenderState{board = board // deltaBoard, gameOver = gameOver, score = score}
-updateRenderState RenderState{board = board, gameOver = gameOver, score = score} IncrementScore = RenderState{board = board, gameOver = gameOver, score = score + 1}
+updateRenderState :: RenderMessage -> RenderStep ()
+updateRenderState GameOver = do
+  renderState <- lift get
+  lift $ put renderState {gameOver = True}
+updateRenderState IncrementScore = do
+  renderState <- lift get
+  lift $ put renderState {score = score renderState + 1}
+updateRenderState (RenderBoard deltaBoard) = do
+  renderState <- lift get
+  lift $ put renderState {board = board renderState // deltaBoard}
 
-updateMessages :: RenderState -> [RenderMessage] -> RenderState
-updateMessages = foldr (flip updateRenderState)
+-- updateRenderState renderState@(RenderState {board = _, gameOver = True, score = _}) _ = renderState
+-- updateRenderState renderState GameOver =
+-- RenderState
+-- { board = board renderState
+-- , gameOver = True
+-- , score = score renderState
+-- }
+-- updateRenderState RenderState {board = board, gameOver = gameOver, score = score} (RenderBoard deltaBoard) =
+-- RenderState {board = board // deltaBoard, gameOver = gameOver, score = score}
+-- updateRenderState RenderState {board = board, gameOver = gameOver, score = score} IncrementScore =
+-- RenderState {board = board, gameOver = gameOver, score = score + 1}
+
+updateMessages :: [RenderMessage] -> RenderStep ()
+updateMessages = foldM (\_ msg -> updateRenderState msg) ()
 
 {-
 This is a test for updateRenderState
@@ -144,15 +178,31 @@ ppScore score = "\n" <> stars <> "\n" <> levelRow <> "\n" <> scoreRow <> "\n" <>
   scoreRow = starOpen <> scoreStr <> padLeft width score <> starClose
   stars = BS.byteString $ BS8.replicate (2 + 7 + width + 2) '*' -- screw programatically getting those lengths
 
-renderHelper :: BoardInfo -> Board -> BS.Builder
-renderHelper (BoardInfo _ width) board = snd $ foldr ((\cell (count, acc) -> (count + 1, (if (count + 1) `mod` width == 0 then "\n" else mempty) <> cell <> acc)) . ppCell) (0, "") board
+renderStep :: [RenderMessage] -> RenderStep BS.Builder
+renderStep msgs = do
+  updateMessages msgs
+  boardInfo <- ask
+  RenderState {board = board, gameOver = gameOver, score = score} <- lift get
+  let renderedBoard =
+        snd $
+          foldr
+            ( ( \cell (count, acc) ->
+                  ( count + 1
+                  , (if (count + 1) `mod` width boardInfo == 0 then "\n" else mempty) <> cell <> acc
+                  )
+              )
+                . ppCell
+            )
+            (0, "")
+            (if gameOver then emptyGrid boardInfo else board)
+  return $ ppScore score <> "\n" <> renderedBoard
 
 {- | convert the RenderState in a BS.Builder ready to be flushed into the console.
   It should return the Board with a pretty look. If game over, return the empty board.
 -}
-render :: BoardInfo -> RenderState -> BS.Builder
-render boardInfo RenderState{board = _, gameOver = True, score = score} = ppScore score <> "\n" <> renderHelper boardInfo (emptyGrid boardInfo)
-render boardInfo RenderState{board = board, gameOver = False, score = score} = ppScore score <> "\n" <> renderHelper boardInfo board
+render
+  :: [RenderMessage] -> BoardInfo -> RenderState -> (BS.Builder, RenderState)
+render msgs boardInfo = runState $ runReaderT (renderStep msgs) boardInfo
 
 {-
 This is a test for render. It should return:

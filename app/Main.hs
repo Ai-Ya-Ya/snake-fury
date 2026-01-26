@@ -18,9 +18,21 @@ import EventQueue (
  )
 import GameState (GameState (movement), move, opositeMovement)
 import Initialization (gameInitialization)
-import RenderState (BoardInfo, RenderState (gameOver, score), render, updateMessages)
+import RenderState (
+  BoardInfo,
+  RenderState (gameOver, score),
+  render,
+  updateMessages,
+ )
 import System.Environment (getArgs)
-import System.IO (BufferMode (NoBuffering), hSetBinaryMode, hSetBuffering, hSetEcho, stdin, stdout)
+import System.IO (
+  BufferMode (NoBuffering),
+  hSetBinaryMode,
+  hSetBuffering,
+  hSetEcho,
+  stdin,
+  stdout,
+ )
 
 -- The game loop is easy:
 --   - wait some time
@@ -39,11 +51,11 @@ gameloop binf gstate rstate queue = do
           UserEvent m ->
             if movement gstate == opositeMovement m
               then move binf gstate
-              else move binf $ gstate{movement = m}
-  let rstate' = updateMessages rstate delta
-      isGameOver = gameOver rstate'
+              else move binf $ gstate {movement = m}
   putStr "\ESC[2J" -- This cleans the console screen
-  BS.hPutBuilder stdout $ render binf rstate'
+  let (rtext, rstate') = render delta binf rstate
+      isGameOver = gameOver rstate'
+  BS.hPutBuilder stdout rtext
   unless isGameOver $ gameloop binf gstate' rstate' queue
 
 -- | main.
