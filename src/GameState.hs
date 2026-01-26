@@ -144,40 +144,31 @@ newApple boardInfo = do
 {- We can't test this function because it depends on makeRandomPoint -}
 
 extendSnake :: Point -> BoardInfo -> GameStep RenderState.DeltaBoard
-extendSnake nextMove boardInfo =
-  newApple boardInfo
-    >>= \nextApple ->
-      gets snakeSeq >>= \(SnakeSeq snakeHead snakeBody) ->
-        modify
-          ( \gamestate ->
-              gamestate {snakeSeq = SnakeSeq nextMove $ snakeHead :<| snakeBody}
-          )
-          >>= const
-            ( return
-                [ (nextMove, Board.SnakeHead)
-                , (snakeHead, Board.Snake)
-                , (nextApple, Board.Apple)
-                ]
-            )
+extendSnake nextMove boardInfo = do
+  nextApple <- newApple boardInfo
+  gamestate <- get
+  let SnakeSeq snakeHead snakeBody = snakeSeq gamestate
+  put gamestate {snakeSeq = SnakeSeq nextMove $ snakeHead :<| snakeBody}
+  return
+    [ (nextMove, Board.SnakeHead)
+    , (snakeHead, Board.Snake)
+    , (nextApple, Board.Apple)
+    ]
 
 displaceSnake :: Point -> BoardInfo -> GameStep RenderBoard.DeltaBoard
-displaceSnake nextMove _ =
-  gets snakeSeq
-    >>= \case
-      SnakeSeq snakeHead Empty ->
-        modify (\gamestate -> gamestate {snakeSeq = SnakeSeq nextMove Empty})
-          >>= const (return [(nextMove, Board.SnakeHead), (snakeHead, Board.Empty)])
-      SnakeSeq snakeHead (snakeTorso :|> snakeTail) ->
-        modify
-          ( \gamestate -> gamestate {snakeSeq = SnakeSeq nextMove $ snakeHead :<| snakeTorso}
-          )
-          >>= const
-            ( return
-                [ (nextMove, Board.SnakeHead)
-                , (snakeHead, Board.Snake)
-                , (snakeTail, Board.Empty)
-                ]
-            )
+displaceSnake nextMove _ = do
+  gamestate <- get
+  case snakeSeq gamestate of
+    SnakeSeq snakeHead Empty -> do
+      put gamestate {snakeSeq = SnakeSeq nextMove Empty}
+      return [(nextMove, Board.SnakeHead), (snakeHead, Board.Empty)]
+    SnakeSeq snakeHead (snakeTorso :|> snakeTail) -> do
+      put gamestate {snakeSeq = SnakeSeq nextMove $ snakeHead :<| snakeTorso}
+      return
+        [ (nextMove, Board.SnakeHead)
+        , (snakeHead, Board.Snake)
+        , (snakeTail, Board.Empty)
+        ]
 
 {- | Moves the snake based on the current direction. It sends the adequate RenderMessage
 Notice that a delta board must include all modified cells in the movement.
