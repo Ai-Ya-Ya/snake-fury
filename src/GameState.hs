@@ -1,3 +1,5 @@
+{-# LANGUAGE LambdaCase #-}
+
 {- |
 This module defines the logic of the game and the communication with the `Board.RenderState`
 -}
@@ -5,12 +7,21 @@ module GameState where
 
 -- These are all the import. Feel free to use more if needed.
 
+import Control.Monad.Trans.State.Strict (
+  State,
+  get,
+  gets,
+  modify,
+  put,
+  runState,
+ )
 import Data.Maybe (isJust)
 import Data.Sequence (Seq (..))
 import qualified Data.Sequence as S
 import Debug.Trace (trace, traceShowId)
 import RenderState (BoardInfo (..), DeltaBoard, Point)
 import qualified RenderState as Board
+import qualified RenderState as RenderBoard
 import System.Random (Random (randomR), RandomGen (split), StdGen, uniformR)
 
 -- The movement is one of this.
@@ -21,7 +32,8 @@ In first sight we'd define the snake as a sequence, but If you think carefully, 
 sequence can't represent a valid Snake, therefore we must use a non empty one.
 You should investigate about Seq type in haskell and we it is a good option for our porpouse.
 -}
-data SnakeSeq = SnakeSeq {snakeHead :: Point, snakeBody :: Seq Point} deriving (Show, Eq)
+data SnakeSeq = SnakeSeq {snakeHead :: Point, snakeBody :: Seq Point}
+  deriving (Show, Eq)
 
 {- | The GameState represents all important bits in the game. The Snake, The apple, the current direction of movement and
 a random seed to calculate the next random apple.
@@ -33,6 +45,8 @@ data GameState = GameState
   , randomGen :: StdGen
   }
   deriving (Show, Eq)
+
+type GameStep a = State GameState a
 
 -- | This function should calculate the opposite movement.
 opositeMovement :: Movement -> Movement
@@ -50,11 +64,14 @@ opositeMovement West = East
 You should take a look to System.Random documentation.
 Also, in the import list you have all relevant functions.
 -}
-makeRandomPoint :: BoardInfo -> StdGen -> (Point, StdGen)
-makeRandomPoint (BoardInfo height width) gen =
-  let (x, gen1) = randomR (1, height) gen
-      (y, gen2) = randomR (1, width) gen1
-   in ((x, y), gen2)
+makeRandomPoint :: BoardInfo -> GameStep Point
+makeRandomPoint (BoardInfo height width) =
+  gets randomGen
+    >>= ( \rng ->
+            let (x, gen1) = randomR (1, height) rng
+                (y, gen2) = randomR (1, width) gen1
+             in modify (\gamestate -> gamestate {randomGen = gen2}) >>= const (return (x, y))
+        )
 
 {-
 We can't test makeRandomPoint, because different implementation may lead to different valid result.
@@ -113,10 +130,55 @@ True
 -- >>> nextHead board_info game_state3 == (4,1)
 
 -- | Calculates a new random apple, avoiding creating the apple in the same place, or in the snake body
-newApple :: BoardInfo -> GameState -> (Point, StdGen)
-newApple boardInfo gameState@(GameState snakeSeq applePosition movement randomGen) = let result@(candidateApple, candidateRandomGen) = makeRandomPoint boardInfo randomGen in if candidateApple /= applePosition && (not (candidateApple `inSnake` snakeSeq)) then result else newApple boardInfo (GameState snakeSeq applePosition movement candidateRandomGen)
+newApple :: BoardInfo -> GameStep Point
+newApple boardInfo =
+  makeRandomPoint boardInfo
+    >>= \candidateApple ->
+      get >>= \gameState ->
+        if candidateApple /= applePosition gameState
+          && not (candidateApple `inSnake` snakeSeq gameState)
+          then
+            modify (\gameState -> gameState {applePosition = candidateApple})
+              >> return candidateApple
+          else newApple boardInfo
 
 {- We can't test this function because it depends on makeRandomPoint -}
+
+extendSnake :: Point -> BoardInfo -> GameStep RenderState.DeltaBoard
+extendSnake nextMove boardInfo =
+  newApple boardInfo
+    >>= \nextApple ->
+      gets snakeSeq >>= \snakeSeq@(SnakeSeq snakeHead snakeBody) ->
+        modify
+          ( \gamestate ->
+              gamestate {snakeSeq = SnakeSeq nextMove $ snakeHead :<| snakeBody}
+          )
+          >>= const
+            ( return
+                [ (nextMove, Board.SnakeHead)
+                , (snakeHead, Board.Snake)
+                , (nextApple, Board.Apple)
+                ]
+            )
+
+displaceSnake :: Point -> BoardInfo -> GameStep RenderBoard.DeltaBoard
+displaceSnake nextMove _ =
+  gets snakeSeq
+    >>= \case
+      SnakeSeq snakeHead Empty ->
+        modify (\gamestate -> gamestate {snakeSeq = SnakeSeq nextMove Empty})
+          >>= const (return [(nextMove, Board.SnakeHead), (snakeHead, Board.Empty)])
+      SnakeSeq snakeHead (snakeTorso :|> snakeTail) ->
+        modify
+          ( \gamestate -> gamestate {snakeSeq = SnakeSeq nextMove $ snakeHead :<| snakeTorso}
+          )
+          >>= const
+            ( return
+                [ (nextMove, Board.SnakeHead)
+                , (snakeHead, Board.Snake)
+                , (snakeTail, Board.Empty)
+                ]
+            )
 
 {- | Moves the snake based on the current direction. It sends the adequate RenderMessage
 Notice that a delta board must include all modified cells in the movement.
@@ -134,31 +196,28 @@ Another example, if we move between this two steps
 - 0 $ X          - 0 0 $
 We need to send the following delta: [((2,2), Apple), ((4,3), Snake), ((4,4), SnakeHead)]
 -}
+step :: BoardInfo -> GameStep [Board.RenderMessage]
+step boardInfo =
+  get >>= \gameState ->
+    if validNextHead boardInfo gameState
+      then
+        let nextMove = nextHead boardInfo gameState
+            ateApple = nextMove == applePosition gameState
+            delta = (if ateApple then extendSnake else displaceSnake) nextMove boardInfo
+         in delta >>= \delta -> return (Board.RenderBoard delta : [Board.IncrementScore | ateApple])
+      else return [Board.GameOver]
+
 move :: BoardInfo -> GameState -> ([Board.RenderMessage], GameState)
-move boardInfo@(BoardInfo width height) gameState@(GameState snakeSeq@(SnakeSeq snakeHead snakeBody) applePosition movement randomGen)
-  -- required changes: previous head changes to either body or empty (depending on snake length), next move becomes head
-  -- the tail either becomes empty or stays in the body depending on if the snake ate
-  | validNextHead boardInfo gameState =
-      let nextMove = nextHead boardInfo gameState
-          ateApple = nextMove == applePosition
-          nextSnakeSeq = case snakeBody of
-            newSnakeBody :|> _ -> SnakeSeq nextMove (snakeHead :<| (if ateApple then snakeBody else newSnakeBody))
-            _ -> SnakeSeq nextMove (if ateApple then snakeHead :<| Empty else snakeBody)
-          movedGameState = GameState nextSnakeSeq applePosition movement randomGen
-          (nextApplePosition, nextRandomGen) = if ateApple then newApple boardInfo movedGameState else (applePosition, randomGen)
-          delta = case snakeBody of
-            _ :|> snakeTail -> [(nextMove, Board.SnakeHead), (snakeHead, Board.Snake), if ateApple then (nextApplePosition, Board.Apple) else (snakeTail, Board.Empty)]
-            _ -> (nextMove, Board.SnakeHead) : (if ateApple then [(nextApplePosition, Board.Apple), (snakeHead, Board.Snake)] else [(snakeHead, Board.Empty)])
-          nextGameState = GameState nextSnakeSeq nextApplePosition movement nextRandomGen
-       in (Board.RenderBoard delta : ([Board.IncrementScore | ateApple]), nextGameState)
-  | otherwise = ([Board.GameOver], gameState)
+move boardInfo = runState $ step boardInfo
 
 {- | Checks if the next move is a valid one
 move is invalid if it is inside the snake, apparently you can teleport between walls in this version
 although...I'm not sure if you can kill yourself by eating an apple
 -}
 validNextHead :: BoardInfo -> GameState -> Bool
-validNextHead boardInfo@(BoardInfo height width) gameState@(GameState snakeSeq _ _ _) = let candidateNextHead = nextHead boardInfo gameState in not $ candidateNextHead `inSnake` snakeSeq
+validNextHead boardInfo@(BoardInfo height width) gameState@(GameState snakeSeq _ _ _) =
+  let candidateNextHead = nextHead boardInfo gameState
+   in not $ candidateNextHead `inSnake` snakeSeq
 
 -- validNextHead boardInfo@(BoardInfo height width) gameState@(GameState snakeSeq _ _ _) = let candidateNextHead@(y, x) = nextHead boardInfo gameState in if y == height || x == width || candidateNextHead `inSnake` snakeSeq then False else True
 
