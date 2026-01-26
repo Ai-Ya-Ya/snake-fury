@@ -15,6 +15,7 @@ import Control.Monad.Trans.State.Strict (
   put,
   runState,
  )
+import Data.Array (Ix (range))
 import Data.Maybe (isJust)
 import Data.Sequence (Seq (..))
 import qualified Data.Sequence as S
@@ -65,13 +66,12 @@ You should take a look to System.Random documentation.
 Also, in the import list you have all relevant functions.
 -}
 makeRandomPoint :: BoardInfo -> GameStep Point
-makeRandomPoint (BoardInfo height width) =
-  gets randomGen
-    >>= ( \rng ->
-            let (x, gen1) = randomR (1, height) rng
-                (y, gen2) = randomR (1, width) gen1
-             in modify (\gamestate -> gamestate {randomGen = gen2}) >>= const (return (x, y))
-        )
+makeRandomPoint (BoardInfo height width) = do
+  gameState <- get
+  let (x, gen1) = randomR (1, height) $ randomGen gameState
+      (y, gen2) = randomR (1, width) gen1
+  put gameState {randomGen = gen2}
+  return (x, y)
 
 {-
 We can't test makeRandomPoint, because different implementation may lead to different valid result.
@@ -131,16 +131,15 @@ True
 
 -- | Calculates a new random apple, avoiding creating the apple in the same place, or in the snake body
 newApple :: BoardInfo -> GameStep Point
-newApple boardInfo =
-  makeRandomPoint boardInfo
-    >>= \candidateApple ->
-      get >>= \gameState ->
-        if candidateApple /= applePosition gameState
-          && not (candidateApple `inSnake` snakeSeq gameState)
-          then
-            modify (\gameState -> gameState {applePosition = candidateApple})
-              >> return candidateApple
-          else newApple boardInfo
+newApple boardInfo = do
+  candidateApple <- makeRandomPoint boardInfo
+  gameState <- get
+  if candidateApple /= applePosition gameState
+    && not (candidateApple `inSnake` snakeSeq gameState)
+    then do
+      put gameState {applePosition = candidateApple}
+      return candidateApple
+    else newApple boardInfo
 
 {- We can't test this function because it depends on makeRandomPoint -}
 
@@ -148,7 +147,7 @@ extendSnake :: Point -> BoardInfo -> GameStep RenderState.DeltaBoard
 extendSnake nextMove boardInfo =
   newApple boardInfo
     >>= \nextApple ->
-      gets snakeSeq >>= \snakeSeq@(SnakeSeq snakeHead snakeBody) ->
+      gets snakeSeq >>= \(SnakeSeq snakeHead snakeBody) ->
         modify
           ( \gamestate ->
               gamestate {snakeSeq = SnakeSeq nextMove $ snakeHead :<| snakeBody}
