@@ -10,13 +10,16 @@ import Control.Monad (unless)
 import qualified Data.ByteString.Builder as BS
 import Debug.Trace (trace, traceShowId)
 import EventQueue (
-  Event (Tick, UserEvent),
   EventQueue (initialSpeed),
   readEvent,
   setSpeed,
   writeUserInput,
  )
-import GameState (GameState (movement), move, opositeMovement)
+import GameState (
+  GameState (movement),
+  move,
+  opositeMovement,
+ )
 import Initialization (gameInitialization)
 import RenderState (
   BoardInfo,
@@ -45,13 +48,7 @@ gameloop binf gstate rstate queue = do
   new_speed <- setSpeed (score rstate) queue
   threadDelay new_speed
   event <- readEvent queue
-  let (delta, gstate') =
-        case event of
-          Tick -> move binf gstate
-          UserEvent m ->
-            if movement gstate == opositeMovement m
-              then move binf gstate
-              else move binf $ gstate {movement = m}
+  let (delta, gstate') = move event binf gstate
   putStr "\ESC[2J" -- This cleans the console screen
   let (rtext, rstate') = render delta binf rstate
       isGameOver = gameOver rstate'

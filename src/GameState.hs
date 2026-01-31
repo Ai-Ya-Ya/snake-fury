@@ -38,6 +38,9 @@ You should investigate about Seq type in haskell and we it is a good option for 
 data SnakeSeq = SnakeSeq {snakeHead :: Point, snakeBody :: Seq Point}
   deriving (Show, Eq)
 
+-- | The are two kind of events, a `ClockEvent`, representing movement which is not force by the user input, and `UserEvent` which is the opposite.
+data Event = Tick | UserEvent Movement deriving (Show, Eq)
+
 {- | The GameState represents all important bits in the game. The Snake, The apple, the current direction of movement and
 a random seed to calculate the next random apple.
 -}
@@ -202,8 +205,12 @@ step = do
             return (Board.RenderBoard delta : [Board.IncrementScore | ateApple])
     else return [Board.GameOver]
 
-move :: BoardInfo -> GameState -> ([Board.RenderMessage], GameState)
-move boardInfo = runState $ runReaderT step boardInfo
+move :: Event -> BoardInfo -> GameState -> ([Board.RenderMessage], GameState)
+move Tick boardInfo gameState = (runState $ runReaderT step boardInfo) gameState
+move (UserEvent m) boardInfo gameState
+  | movement gameState == opositeMovement m =
+      (runState $ runReaderT step boardInfo) gameState
+  | otherwise = runState (runReaderT step boardInfo) $ gameState {movement = m}
 
 {- | Checks if the next move is a valid one
 move is invalid if it is inside the snake, apparently you can teleport between walls in this version
