@@ -1,2 +1,6 @@
 cradle:
   cabal:
+    - path: "src"
+      component: "lib:snake-fury"
+    - path: "app"
+      component: "exe:snake-fury"

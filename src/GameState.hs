@@ -1,4 +1,6 @@
+{-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE MultiParamTypeClasses #-}
 
 {- |
 This module defines the logic of the game and the communication with the `Board.RenderState`
@@ -7,16 +9,22 @@ module GameState where
 
 -- These are all the import. Feel free to use more if needed.
 
-import Control.Monad.Trans.Class (MonadTrans (lift))
-import Control.Monad.Trans.Reader (ReaderT (runReaderT), ask, runReader)
-import Control.Monad.Trans.State.Strict (
-  State,
+import Control.Monad.Reader (
+  MonadReader (local),
+  ReaderT (runReaderT),
+  ask,
+  runReader,
+ )
+import Control.Monad.State.Strict (
+  MonadState (state),
+  StateT (StateT),
   get,
   gets,
   modify,
   put,
   runState,
  )
+import Control.Monad.Trans.Class (lift)
 import Data.Array (Ix (range))
 import Data.Maybe (isJust)
 import Data.Sequence (Seq (..))
@@ -52,7 +60,19 @@ data GameState = GameState
   }
   deriving (Show, Eq)
 
-type GameStep a = ReaderT BoardInfo (State GameState) a
+newtype GameStep m a = GameStep {runGameStep :: ReaderT BoardInfo (StateT GameState m) a}
+instance (Functor m) => Functor (GameStep m) where
+  fmap f (GameStep a) = GameStep $ fmap f a
+instance (Monad m) => Applicative (GameStep m) where
+  pure a = GameStep $ pure a
+  liftA2 f (GameStep a) (GameStep b) = GameStep $ liftA2 f a b
+instance (Monad m) => Monad (GameStep m) where
+  (GameStep a) >>= f = GameStep $ a >>= \res -> runGameStep (f res)
+instance (Monad m) => MonadState GameState (GameStep m) where
+  state f = GameStep $ lift (StateT $ return . f)
+instance (Monad m) => MonadReader BoardInfo (GameStep m) where
+  local f (GameStep a) = GameStep $ local f a
+  ask = GameStep ask
 
 -- | This function should calculate the opposite movement.
 opositeMovement :: Movement -> Movement
@@ -70,13 +90,13 @@ opositeMovement West = East
 You should take a look to System.Random documentation.
 Also, in the import list you have all relevant functions.
 -}
-makeRandomPoint :: GameStep Point
+makeRandomPoint :: (MonadState GameState m, MonadReader BoardInfo m) => m Point
 makeRandomPoint = do
   BoardInfo height width <- ask
-  gameState <- lift get
+  gameState <- get
   let (x, gen1) = randomR (1, height) $ randomGen gameState
       (y, gen2) = randomR (1, width) gen1
-  lift $ put gameState {randomGen = gen2}
+  put gameState {randomGen = gen2}
   return (x, y)
 
 {-
@@ -136,40 +156,44 @@ True
 -- >>> nextHead board_info game_state3 == (4,1)
 
 -- | Calculates a new random apple, avoiding creating the apple in the same place, or in the snake body
-newApple :: GameStep Point
+newApple :: (MonadState GameState m, MonadReader BoardInfo m) => m Point
 newApple = do
   candidateApple <- makeRandomPoint
-  gameState <- lift get
+  gameState <- get
   if candidateApple /= applePosition gameState
     && not (candidateApple `inSnake` snakeSeq gameState)
     then do
-      lift $ put gameState {applePosition = candidateApple}
+      put gameState {applePosition = candidateApple}
       return candidateApple
     else newApple
 
 {- We can't test this function because it depends on makeRandomPoint -}
 
-extendSnake :: Point -> GameStep RenderState.DeltaBoard
+extendSnake
+  :: (MonadState GameState m, MonadReader BoardInfo m)
+  => Point -> m RenderState.DeltaBoard
 extendSnake nextMove = do
   nextApple <- newApple
-  gamestate <- lift get
+  gamestate <- get
   let SnakeSeq snakeHead snakeBody = snakeSeq gamestate
-  lift $ put gamestate {snakeSeq = SnakeSeq nextMove $ snakeHead :<| snakeBody}
+  put gamestate {snakeSeq = SnakeSeq nextMove $ snakeHead :<| snakeBody}
   return
     [ (nextMove, Board.SnakeHead)
     , (snakeHead, Board.Snake)
     , (nextApple, Board.Apple)
     ]
 
-displaceSnake :: Point -> GameStep RenderBoard.DeltaBoard
+displaceSnake
+  :: (MonadState GameState m, MonadReader BoardInfo m)
+  => Point -> m RenderBoard.DeltaBoard
 displaceSnake nextMove = do
-  gamestate <- lift get
+  gamestate <- get
   case snakeSeq gamestate of
     SnakeSeq snakeHead Empty -> do
-      lift $ put gamestate {snakeSeq = SnakeSeq nextMove Empty}
+      put gamestate {snakeSeq = SnakeSeq nextMove Empty}
       return [(nextMove, Board.SnakeHead), (snakeHead, Board.Empty)]
     SnakeSeq snakeHead (snakeTorso :|> snakeTail) -> do
-      lift $ put gamestate {snakeSeq = SnakeSeq nextMove $ snakeHead :<| snakeTorso}
+      put gamestate {snakeSeq = SnakeSeq nextMove $ snakeHead :<| snakeTorso}
       return
         [ (nextMove, Board.SnakeHead)
         , (snakeHead, Board.Snake)
@@ -192,9 +216,10 @@ Another example, if we move between this two steps
 - 0 $ X          - 0 0 $
 We need to send the following delta: [((2,2), Apple), ((4,3), Snake), ((4,4), SnakeHead)]
 -}
-step :: GameStep [Board.RenderMessage]
+step
+  :: (MonadState GameState m, MonadReader BoardInfo m) => m [Board.RenderMessage]
 step = do
-  gameState <- lift get
+  gameState <- get
   boardInfo <- ask
   if validNextHead boardInfo gameState
     then
@@ -205,12 +230,15 @@ step = do
             return (Board.RenderBoard delta : [Board.IncrementScore | ateApple])
     else return [Board.GameOver]
 
-move :: Event -> BoardInfo -> GameState -> ([Board.RenderMessage], GameState)
-move Tick boardInfo gameState = (runState $ runReaderT step boardInfo) gameState
+move
+  :: (Monad m)
+  => Event -> BoardInfo -> GameState -> m ([Board.RenderMessage], GameState)
+move Tick boardInfo gameState = return $ (runState $ runReaderT step boardInfo) gameState
 move (UserEvent m) boardInfo gameState
   | movement gameState == opositeMovement m =
-      (runState $ runReaderT step boardInfo) gameState
-  | otherwise = runState (runReaderT step boardInfo) $ gameState {movement = m}
+      return $ (runState $ runReaderT step boardInfo) gameState
+  | otherwise =
+      return $ runState (runReaderT step boardInfo) $ gameState {movement = m}
 
 {- | Checks if the next move is a valid one
 move is invalid if it is inside the snake, apparently you can teleport between walls in this version

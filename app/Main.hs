@@ -48,10 +48,10 @@ gameloop binf gstate rstate queue = do
   new_speed <- setSpeed (score rstate) queue
   threadDelay new_speed
   event <- readEvent queue
-  let (delta, gstate') = move event binf gstate
+  (delta, gstate') <- move event binf gstate
   putStr "\ESC[2J" -- This cleans the console screen
-  let (rtext, rstate') = render delta binf rstate
-      isGameOver = gameOver rstate'
+  (rtext, rstate') <- render delta binf rstate
+  let isGameOver = gameOver rstate'
   BS.hPutBuilder stdout rtext
   unless isGameOver $ gameloop binf gstate' rstate' queue
 

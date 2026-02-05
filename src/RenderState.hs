@@ -1,4 +1,6 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 {- |
@@ -23,15 +25,16 @@ module RenderState where
 
 import qualified Control.Arrow as Array
 import Control.Monad (foldM)
-import Control.Monad.Trans (lift)
-import Control.Monad.Trans.Reader (ReaderT (runReaderT), ask, asks)
-import Control.Monad.Trans.State.Strict (
-  State,
+import Control.Monad.Reader (MonadReader, ReaderT (runReaderT), ask, asks)
+import Control.Monad.State.Strict (
+  MonadState,
+  StateT (StateT),
   evalState,
   get,
   put,
   runState,
  )
+import Control.Monad.Trans (lift)
 import Data.Array (Array, elems, listArray, (//))
 import qualified Data.Array as Array
 import qualified Data.ByteString.Builder as BS (Builder, byteString, intDec)
@@ -68,7 +71,9 @@ data RenderMessage = RenderBoard DeltaBoard | IncrementScore | GameOver
 data RenderState = RenderState {board :: Board, gameOver :: Bool, score :: Int}
   deriving (Show)
 
-type RenderStep a = ReaderT BoardInfo (State RenderState) a
+newtype RenderStep m a = RenderStep {runRenderStep :: ReaderT BoardInfo (StateT RenderState m) a}
+  deriving
+    (Functor, Applicative, Monad, MonadState RenderState, MonadReader BoardInfo)
 
 -- | Given The board info, this function should return a board with all Empty cells
 emptyGrid :: BoardInfo -> Board
@@ -103,16 +108,17 @@ RenderState {board = array ((1,1),(2,2)) [((1,1),SnakeHead),((1,2),Empty),((2,1)
 -- >>> buildInitialBoard (BoardInfo 2 2) (1,1) (2,2)
 
 -- | Given the current render state, and a message -> update the render state
-updateRenderState :: RenderMessage -> RenderStep ()
+updateRenderState
+  :: (MonadState RenderState m) => RenderMessage -> m ()
 updateRenderState GameOver = do
-  renderState <- lift get
-  lift $ put renderState {gameOver = True}
+  renderState <- get
+  put renderState {gameOver = True}
 updateRenderState IncrementScore = do
-  renderState <- lift get
-  lift $ put renderState {score = score renderState + 1}
+  renderState <- get
+  put renderState {score = score renderState + 1}
 updateRenderState (RenderBoard deltaBoard) = do
-  renderState <- lift get
-  lift $ put renderState {board = board renderState // deltaBoard}
+  renderState <- get
+  put renderState {board = board renderState // deltaBoard}
 
 -- updateRenderState renderState@(RenderState {board = _, gameOver = True, score = _}) _ = renderState
 -- updateRenderState renderState GameOver =
@@ -126,7 +132,7 @@ updateRenderState (RenderBoard deltaBoard) = do
 -- updateRenderState RenderState {board = board, gameOver = gameOver, score = score} IncrementScore =
 -- RenderState {board = board, gameOver = gameOver, score = score + 1}
 
-updateMessages :: [RenderMessage] -> RenderStep ()
+updateMessages :: (MonadState RenderState m) => [RenderMessage] -> m ()
 updateMessages = foldM (\_ msg -> updateRenderState msg) ()
 
 {-
@@ -178,11 +184,13 @@ ppScore score = "\n" <> stars <> "\n" <> levelRow <> "\n" <> scoreRow <> "\n" <>
   scoreRow = starOpen <> scoreStr <> padLeft width score <> starClose
   stars = BS.byteString $ BS8.replicate (2 + 7 + width + 2) '*' -- screw programatically getting those lengths
 
-renderStep :: [RenderMessage] -> RenderStep BS.Builder
+renderStep
+  :: (MonadState RenderState m, MonadReader BoardInfo m)
+  => [RenderMessage] -> m BS.Builder
 renderStep msgs = do
   updateMessages msgs
   boardInfo <- ask
-  RenderState {board = board, gameOver = gameOver, score = score} <- lift get
+  RenderState {board = board, gameOver = gameOver, score = score} <- get
   let renderedBoard =
         snd $
           foldr
@@ -201,8 +209,9 @@ renderStep msgs = do
   It should return the Board with a pretty look. If game over, return the empty board.
 -}
 render
-  :: [RenderMessage] -> BoardInfo -> RenderState -> (BS.Builder, RenderState)
-render msgs boardInfo = runState $ runReaderT (renderStep msgs) boardInfo
+  :: (Monad m)
+  => [RenderMessage] -> BoardInfo -> RenderState -> m (BS.Builder, RenderState)
+render msgs boardInfo = return . runState (runReaderT (renderStep msgs) boardInfo)
 
 {-
 This is a test for render. It should return:
