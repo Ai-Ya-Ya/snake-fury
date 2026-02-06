@@ -25,6 +25,7 @@ module RenderState where
 
 import qualified Control.Arrow as Array
 import Control.Monad (foldM)
+import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.Reader (MonadReader, ReaderT (runReaderT), ask, asks)
 import Control.Monad.State.Strict (
   MonadState,
@@ -37,10 +38,16 @@ import Control.Monad.State.Strict (
 import Control.Monad.Trans (lift)
 import Data.Array (Array, elems, listArray, (//))
 import qualified Data.Array as Array
-import qualified Data.ByteString.Builder as BS (Builder, byteString, intDec)
+import qualified Data.ByteString.Builder as BS (
+  Builder,
+  byteString,
+  hPutBuilder,
+  intDec,
+ )
 import qualified Data.ByteString.Char8 as BS8 (replicate)
 import Data.Foldable (foldl', toList)
 import qualified Data.String as B
+import System.IO (stdout)
 
 -- A point is just a tuple of integers.
 type Point = (Int, Int)
@@ -74,6 +81,11 @@ data RenderState = RenderState {board :: Board, gameOver :: Bool, score :: Int}
 newtype RenderStep m a = RenderStep {runRenderStep :: ReaderT BoardInfo (StateT RenderState m) a}
   deriving
     (Functor, Applicative, Monad, MonadState RenderState, MonadReader BoardInfo)
+
+-- This is the class of type which you can access a field of type RenderState.
+class HasRenderState state where
+  getRenderState :: state -> RenderState
+  setRenderState :: state -> RenderState -> state
 
 -- | Given The board info, this function should return a board with all Empty cells
 emptyGrid :: BoardInfo -> Board
@@ -109,30 +121,23 @@ RenderState {board = array ((1,1),(2,2)) [((1,1),SnakeHead),((1,2),Empty),((2,1)
 
 -- | Given the current render state, and a message -> update the render state
 updateRenderState
-  :: (MonadState RenderState m) => RenderMessage -> m ()
+  :: (MonadState s m, HasRenderState s) => RenderMessage -> m ()
 updateRenderState GameOver = do
-  renderState <- get
-  put renderState {gameOver = True}
+  state <- get
+  let renderState = getRenderState state
+  put $ setRenderState state $ renderState {gameOver = True}
 updateRenderState IncrementScore = do
-  renderState <- get
-  put renderState {score = score renderState + 1}
+  state <- get
+  let renderState = getRenderState state
+  put $ setRenderState state $ renderState {score = score renderState + 1}
 updateRenderState (RenderBoard deltaBoard) = do
-  renderState <- get
-  put renderState {board = board renderState // deltaBoard}
+  state <- get
+  let renderState = getRenderState state
+  put $
+    setRenderState state $
+      renderState {board = board renderState // deltaBoard}
 
--- updateRenderState renderState@(RenderState {board = _, gameOver = True, score = _}) _ = renderState
--- updateRenderState renderState GameOver =
--- RenderState
--- { board = board renderState
--- , gameOver = True
--- , score = score renderState
--- }
--- updateRenderState RenderState {board = board, gameOver = gameOver, score = score} (RenderBoard deltaBoard) =
--- RenderState {board = board // deltaBoard, gameOver = gameOver, score = score}
--- updateRenderState RenderState {board = board, gameOver = gameOver, score = score} IncrementScore =
--- RenderState {board = board, gameOver = gameOver, score = score + 1}
-
-updateMessages :: (MonadState RenderState m) => [RenderMessage] -> m ()
+updateMessages :: (MonadState s m, HasRenderState s) => [RenderMessage] -> m ()
 updateMessages = foldM (\_ msg -> updateRenderState msg) ()
 
 {-
@@ -185,12 +190,13 @@ ppScore score = "\n" <> stars <> "\n" <> levelRow <> "\n" <> scoreRow <> "\n" <>
   stars = BS.byteString $ BS8.replicate (2 + 7 + width + 2) '*' -- screw programatically getting those lengths
 
 renderStep
-  :: (MonadState RenderState m, MonadReader BoardInfo m)
+  :: (MonadState s m, HasRenderState s, MonadReader BoardInfo m)
   => [RenderMessage] -> m BS.Builder
 renderStep msgs = do
   updateMessages msgs
   boardInfo <- ask
-  RenderState {board = board, gameOver = gameOver, score = score} <- get
+  state <- get
+  let RenderState {board = board, gameOver = gameOver, score = score} = getRenderState state
   let renderedBoard =
         snd $
           foldr
@@ -209,9 +215,11 @@ renderStep msgs = do
   It should return the Board with a pretty look. If game over, return the empty board.
 -}
 render
-  :: (Monad m)
-  => [RenderMessage] -> BoardInfo -> RenderState -> m (BS.Builder, RenderState)
-render msgs boardInfo = return . runState (runReaderT (renderStep msgs) boardInfo)
+  :: (MonadReader BoardInfo m, MonadState state m, HasRenderState state, MonadIO m)
+  => [RenderMessage] -> m ()
+render msgs = do
+  frame <- renderStep msgs
+  liftIO $ BS.hPutBuilder stdout frame
 
 {-
 This is a test for render. It should return:
