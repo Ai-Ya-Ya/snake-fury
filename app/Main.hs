@@ -2,31 +2,14 @@
 
 module Main where
 
+import App (AppState (AppState), run)
 import Control.Concurrent (
   forkIO,
-  threadDelay,
  )
-import Control.Monad (unless)
-import qualified Data.ByteString.Builder as BS
-import Debug.Trace (trace, traceShowId)
 import EventQueue (
-  EventQueue (initialSpeed),
-  readEvent,
-  setSpeed,
   writeUserInput,
  )
-import GameState (
-  GameState (movement),
-  move,
-  opositeMovement,
- )
 import Initialization (gameInitialization)
-import RenderState (
-  BoardInfo,
-  RenderState (gameOver, score),
-  render,
-  updateMessages,
- )
 import System.Environment (getArgs)
 import System.IO (
   BufferMode (NoBuffering),
@@ -36,24 +19,6 @@ import System.IO (
   stdin,
   stdout,
  )
-
--- The game loop is easy:
---   - wait some time
---   - read an Event from the queue
---   - Update the GameState
---   - Update the RenderState based on message delivered by GameState update
---   - Render into the console
-gameloop :: BoardInfo -> GameState -> RenderState -> EventQueue -> IO ()
-gameloop binf gstate rstate queue = do
-  new_speed <- setSpeed (score rstate) queue
-  threadDelay new_speed
-  event <- readEvent queue
-  (delta, gstate') <- move event binf gstate
-  putStr "\ESC[2J" -- This cleans the console screen
-  (rtext, rstate') <- render delta binf rstate
-  let isGameOver = gameOver rstate'
-  BS.hPutBuilder stdout rtext
-  unless isGameOver $ gameloop binf gstate' rstate' queue
 
 -- | main.
 main :: IO ()
@@ -72,5 +37,5 @@ main = do
 
   -- Game Loop. We run two different threads, one for the gameloop (main) and one for user inputs.
   _ <- forkIO $ writeUserInput eventQueue
-  let initialState = gameState
-  gameloop binf initialState renderState eventQueue
+  let initialState = AppState gameState renderState
+  run binf initialState eventQueue

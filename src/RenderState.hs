@@ -219,6 +219,7 @@ render
   => [RenderMessage] -> m ()
 render msgs = do
   frame <- renderStep msgs
+  liftIO $ putStr "\ESC[2J"
   liftIO $ BS.hPutBuilder stdout frame
 
 {-

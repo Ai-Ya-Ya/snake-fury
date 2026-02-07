@@ -8,7 +8,7 @@ This module defines the logic of the game and the communication with the `Board.
 module GameState where
 
 -- These are all the import. Feel free to use more if needed.
-import Control.Monad (when)
+import Control.Monad (unless)
 import Control.Monad.Reader (
   MonadReader (local),
   ReaderT (runReaderT),
@@ -253,7 +253,7 @@ move Tick = step
 move (UserEvent m) = do
   state <- get
   let gameState = getGameState state
-  when
+  unless
     (movement gameState == opositeMovement m)
     (put $ setGameState state $ gameState {movement = m})
   step
